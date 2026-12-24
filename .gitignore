@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.checks/
+.impeccable/
+*.log
+.env
+.env.*
+!.env.example
+highway-roll.tar.gz

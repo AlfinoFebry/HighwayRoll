@@ -1,0 +1,26 @@
+{
+  "name": "highway-roll",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && node server/compress.js",
+    "start": "node server/index.js",
+    "preview": "vite preview",
+    "test": "node --test tests/*.test.js",
+    "test:browser": "node tests/browser.js",
+    "test:delivery": "node tests/delivery.js",
+    "measure": "node tests/measure.js",
+    "format": "prettier --write src server tests index.html vite.config.js"
+  },
+  "dependencies": {
+    "three": "0.188.0",
+    "ws": "^8.21.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0",
+    "prettier": "^3.10.2",
+    "vite": "^8.0.13"
+  }
+}

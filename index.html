@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"
+    />
+    <meta name="theme-color" content="#171923" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="icon" type="image/svg+xml" href="/mark.svg" />
+    <title>Highway Roll</title>
+    <style>
+      #loading {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        z-index: 10;
+        background: #14151b;
+        pointer-events: none;
+      }
+      #loading img {
+        animation: breathe 1s ease-in-out infinite alternate;
+      }
+      @keyframes breathe {
+        from {
+          opacity: 0.46;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #loading img {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body style="margin: 0; background: #191d28">
+    <div id="loading" role="status">
+      <img src="/mark.svg" width="84" height="84" alt="Loading Highway Roll" />
+    </div>
+    <div id="viewport">
+      <canvas id="game" aria-label="Highway Roll, downhill skating on Sunset Pass"></canvas>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
