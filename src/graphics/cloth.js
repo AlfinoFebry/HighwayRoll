@@ -179,8 +179,17 @@ function panel(parent, material, profile, n, torso = false) {
 
 // Sweep continuous fabric through the joint, using the flexion plane as
 // the seam reference. A short quadratic fillet rounds the bent knee/elbow.
-export function limbCloth(parent, material, arm, detail = true) {
-  const update = panel(parent, material, arm ? sleeve : jeans, detail ? (arm ? 18 : 24) : 10)
+const tuckedJeans = jeans.map(([s, w, h, fold, ao]) => {
+  const taper = 1 - 0.33 * T.MathUtils.smoothstep(s, 1.66, 1.82)
+  return [s, w * taper, h * taper, fold * taper, ao]
+})
+export function limbCloth(parent, material, arm, detail = true, inline = false) {
+  const update = panel(
+    parent,
+    material,
+    arm ? sleeve : inline ? tuckedJeans : jeans,
+    detail ? (arm ? 18 : 24) : 10
+  )
   const first = vec(),
     last = vec(),
     across = vec()
@@ -213,7 +222,9 @@ export function shirt(parent, material, detail = true) {
     const { pelvis, hipQ, chestQ, shoulders, tuck, slide } = pose
     update((s, center, axis, along, out) => {
       // The waistband stays around the hips as the upper back folds forward.
-      const f = T.MathUtils.smoothstep(s, 0.02, 0.64)
+      // Concentrate the twist at the loose hem during a deep slide. The
+      // printed number follows the shoulder blades without folding in half.
+      const f = T.MathUtils.smoothstep(s, 0.02 - 0.21 * slide, 0.64 - 0.32 * slide)
       q.copy(hipQ).slerp(chestQ, f)
       along.set(0, 1, 0).applyQuaternion(q)
       axis.set(1, 0, 0).applyQuaternion(q)

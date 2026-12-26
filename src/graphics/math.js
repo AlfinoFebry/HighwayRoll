@@ -1,13 +1,12 @@
 import * as T from 'three'
 import { environment, skyMap } from './lighting.js'
-import { road, rng } from '../course.js'
+import { rng } from '../course.js'
 
 export const vec = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
 export const position = ({ x, y, z }) => vec(x, y, z)
 export const sun = vec(0.36, 0.095, -1).normalize()
 
-export function at(object, s, lane = 0, height = 0) {
-  const p = road(s, lane, height)
+export function at(object, p) {
   object.position.copy(p)
   object.rotation.set(-Math.atan(p.grade), -p.heading, Math.atan(p.bank), 'YXZ')
   return object
@@ -185,6 +184,6 @@ export function glow(parent, map, color, x, y, z, w, h = w, opacity = 1) {
 }
 
 export const outputGLSL = /* glsl */ `
-  gl_FragColor=sRGBTransferEOTF(vec4(clamp(col,0.,1.),1.));
+  gl_FragColor=sRGBTransferEOTF(vec4(clamp(col,0.,2.5),1.));
   #include <colorspace_fragment>
 `

@@ -1,10 +1,10 @@
 #hud {
   pointer-events: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
   text-transform: uppercase;
   font-weight: 700;
   text-shadow: 0 2px 8px #0808129e;
-  background:
-    linear-gradient(180deg, #10101c61, transparent 20%), linear-gradient(0deg, #0d0e1840, transparent 22%);
   --side: max(3.5cqw, env(safe-area-inset-left), env(safe-area-inset-right));
   --top: max(4.6cqh, env(safe-area-inset-top));
   --num: clamp(22px, 4.4cqh, 48px);
@@ -77,15 +77,14 @@
   width: 4.5em;
   font-style: italic;
   color: var(--gold);
-  filter: drop-shadow(0 1px 4px #080812be);
+  /* Keep the turn arrow laid out. A filtered layer on the first bend
+     used to stall the display while the browser prepared its shadow. */
+  opacity: 0;
 }
 #corner svg {
   display: block;
   margin: 0 auto 0.26em;
   height: 2em;
-}
-#corner.left svg {
-  transform: scaleX(-1);
 }
 #corner.hot svg {
   color: #ff6735;
@@ -167,11 +166,30 @@ kbd {
   margin-left: 0;
 }
 #nameplates span {
+  left: 0;
+  top: 0;
   transform: translate(-50%, -100%);
-  padding: 0.28em 0.75em;
+  padding: 0.28em 0;
+  border-left: 0.27em solid;
   font-size: clamp(11px, 1.57cqh, 17px);
+  line-height: 1.14;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: 4px;
   background: #10141dc7;
+}
+#telemetry {
+  width: max-content;
+  margin-top: 0.6em;
+  padding: 0.32em 0.54em;
+  font-size: clamp(10px, 1.38cqh, 14px);
+  white-space: pre;
+  line-height: 1.45;
+  text-transform: none;
+  border-radius: 4px;
+  background: #10141db3;
 }
 #touch {
   position: absolute;
@@ -181,13 +199,17 @@ kbd {
 }
 #touch > div {
   position: absolute;
-  bottom: 8cqh;
+  bottom: max(7cqh, env(safe-area-inset-bottom));
   display: flex;
   gap: 1.35cqw;
   align-items: flex-end;
 }
 .steer {
   left: var(--side);
+  --key-size: clamp(68px, min(11.8cqw, 21.5cqh), 112px);
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-touch-callout: none;
 }
 .tricks {
   right: var(--side);
@@ -208,9 +230,25 @@ kbd {
   height: 2em;
   stroke-width: 2.4;
 }
+#touch .steer button {
+  background: #11141ba6;
+  border-color: #fff4dfc0;
+  transition:
+    background 65ms,
+    color 65ms;
+}
+#touch .steer .icon {
+  width: 2.1em;
+  height: 2.1em;
+  stroke-width: 2.75;
+}
 #touch button.held {
   background: var(--gold);
   color: var(--ink);
+}
+#touch .steer button.held {
+  background: var(--gold);
+  border-color: var(--gold);
 }
 #touch [data-drive='ArrowDown'] {
   position: absolute;
@@ -236,6 +274,9 @@ kbd {
   font-size: clamp(26px, 6.45cqh, 48px);
 }
 @media (orientation: portrait) {
+  #touch > div {
+    bottom: max(7cqh, env(safe-area-inset-left));
+  }
   #hud {
     --side: max(4cqw, env(safe-area-inset-top), env(safe-area-inset-bottom));
   }

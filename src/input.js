@@ -21,6 +21,7 @@ export function controls(active, command) {
   function clear() {
     keys.clear()
     touches.clear()
+    steering.clear()
     tapped = false
     document.querySelectorAll('[data-drive]').forEach((b) => b.classList.remove('held'))
   }
@@ -32,7 +33,7 @@ export function controls(active, command) {
     if (e.altKey || e.ctrlKey || e.metaKey) return
     if (e.target.matches('input,textarea,select') && e.code !== 'Escape') return
     if (e.code === 'Escape' || e.code === 'KeyP') {
-      if (!e.repeat) command('pause')
+      if (!e.repeat) command('pause', e.code)
       e.preventDefault()
     }
     if (!active()) return
@@ -43,24 +44,59 @@ export function controls(active, command) {
     if (e.code === 'KeyR' && !e.repeat) command('restart')
   })
   window.addEventListener('keyup', (e) => keys.delete(e.code))
-  document.querySelectorAll('[data-drive]').forEach((button) => {
+  const steer = document.querySelector('.steer')
+  const buttons = [...document.querySelectorAll('[data-drive]')]
+  const steering = new Map()
+  function highlight() {
+    for (const button of buttons) button.classList.toggle('held', isHeld(button.dataset.drive))
+  }
+  function isHeld(key) {
+    for (const pressed of touches.values()) if (pressed === key) return true
+    return false
+  }
+  function release(e) {
+    steering.delete(e.pointerId)
+    if (touches.delete(e.pointerId)) highlight()
+  }
+  // Project the thumb onto the line joining the buttons. This works both in
+  // landscape and when Safari rotates the entire game inside a portrait tab.
+  function turn(e) {
+    const axis = steering.get(e.pointerId)
+    if (!axis) return
+    const distance = (e.clientX - axis.x) * axis.dx + (e.clientY - axis.y) * axis.dy
+    if (Math.abs(distance) < 4 && touches.has(e.pointerId)) return
+    const code = distance < 0 ? 'ArrowLeft' : 'ArrowRight'
+    if (touches.get(e.pointerId) === code) return
+    touches.set(e.pointerId, code)
+    highlight()
+  }
+  steer.addEventListener('pointermove', turn)
+  for (const button of [steer, ...buttons.filter((b) => !steer.contains(b))]) {
     button.addEventListener('pointerdown', (e) => {
       if (!active()) return
       e.preventDefault()
-      const code = button.dataset.drive
       button.setPointerCapture(e.pointerId)
+      if (button === steer) {
+        const a = steer.firstElementChild.getBoundingClientRect()
+        const b = steer.lastElementChild.getBoundingClientRect()
+        const length = Math.hypot(b.left - a.left, b.top - a.top) || 1
+        steering.set(e.pointerId, {
+          x: (a.left + b.right) / 2,
+          y: (a.top + b.bottom) / 2,
+          dx: (b.left - a.left) / length,
+          dy: (b.top - a.top) / length,
+        })
+        return turn(e)
+      }
+      const code = button.dataset.drive
       if (code === 'Space') tapped = true
       touches.set(e.pointerId, code)
-      button.classList.add('held')
+      highlight()
     })
-    const release = (e) => {
-      touches.delete(e.pointerId)
-      if (![...touches.values()].includes(button.dataset.drive)) button.classList.remove('held')
-    }
     for (const event of ['pointerup', 'pointercancel', 'lostpointercapture'])
       button.addEventListener(event, release)
     button.addEventListener('contextmenu', (e) => e.preventDefault())
-  })
+  }
   window.addEventListener('blur', () => {
     clear()
     command('blur')
@@ -72,7 +108,7 @@ export function controls(active, command) {
     }
   })
 
-  const pressed = (code) => keys.has(code) || [...touches.values()].includes(code)
+  const pressed = (code) => keys.has(code) || isHeld(code)
   function read() {
     let pad
     try {

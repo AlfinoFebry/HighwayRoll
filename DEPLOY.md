@@ -1,6 +1,8 @@
 # Deploy Highway Roll on the shared Ubuntu VPS
 
-Each room supports 2–6 people including the host. Run one game container. Rooms live in memory and disappear on restart. The 256-room limit is a software guard, not a load-test result.
+Each room supports 2–6 people including the host. Run one game container. Rooms live in memory and disappear on restart. The software limits the server to 256 rooms. Actual capacity depends on your hardware and traffic.
+
+**Already running Highway Roll?** Go straight to [Updates and rollback](#updates-and-rollback).
 
 The hostname is **higwayroll.alfino.dev**, spelled exactly as reserved. It and inkduel.alfino.dev resolved to 172.232.224.187 during preparation. Confirm the VPS address before uploading. This guide assumes the existing Ubuntu host runs Nginx and uses Certbot, as in the GeometryDuel deployment.
 
@@ -54,10 +56,10 @@ sudo docker compose up -d --build --wait
 sudo docker compose ps
 backend=$(sudo docker compose port game 4173)
 curl -fsS "http://$backend/healthz"
-sudo docker compose exec -T game node --input-type=module - http://127.0.0.1:4173 6 < deploy/check.mjs
+sudo docker compose exec -T game node deploy/check.mjs http://127.0.0.1:4173 6
 ```
 
-Expect a healthy container, `highway-roll ok`, then PASS messages for the bundle, rejection of a seventh player and motion on six clients. For startup problems run `sudo docker compose logs --tail=80 game`.
+Expect a healthy container, `highway-roll ok`, then PASS messages for the bundle, rejection of a seventh player, rider contact and motion on six clients. For startup problems run `sudo docker compose logs --tail=80 game`.
 
 ## 4. Enable this hostname once
 
@@ -92,26 +94,69 @@ Back in local PowerShell in the game directory, run the check against the public
 node deploy/check.mjs https://higwayroll.alfino.dev 6
 ```
 
+To investigate stutter, take a longer sample from your PC over the same connection used to play. The final number selects seconds of race time, from 1.5 to 60.
+
+```powershell
+node deploy/check.mjs https://higwayroll.alfino.dev 6 30
+```
+
+For comparison you can run the same check inside the game container from `~/highway-roll` on the VPS. Run the samples one at a time.
+
+```bash
+sudo docker compose exec -T game node deploy/check.mjs http://127.0.0.1:4173 6 30
+```
+
+- **Server scheduling delay** measures how late the server ran a physics step. Look for spikes in this number on both routes.
+- **Snapshot arrival gap** is the time between messages at the first client. The usual target is 50 ms. Large gaps on the public route with stable server timing suggest checking the connection or proxy. The receiving device can delay messages too.
+- **Round trip** measures an application ping through the same WebSocket. The p95 value is the time that 95% of samples met or beat. The maximum helps find a short stall.
+- Both tests run without rendering graphics. Compare these figures with the in-game overlay. A sharp increase in frame time with steady server timing can indicate a device-side slowdown.
+
 Open [Highway Roll](https://higwayroll.alfino.dev/) on two devices. Choose Multiplayer, create a room, join with the five-character code on the other device and start as host. If the homepage works but rooms fail, check the exact /race location and `sudo tail -n 40 /var/log/nginx/error.log`. If Nginx reports 502, check the loopback health URL and compare `sudo docker compose port game 4173` with the upstream in the installed site.
 
 ## Updates and rollback
 
-Rebuild the archive in Windows PowerShell after editing source files. The archive excludes credentials, node_modules and local test files.
+This update includes both the browser and race server. It preserves the current hostname, proxy, certificate and port. Ask players to finish their races before restarting. In PowerShell, upload the prepared archive under a separate name. Replace the SSH target with your usual alias or username and host.
+
+```powershell
+Set-Location D:\playground\HighwayRoll
+$server = 'YOUR_USER@YOUR_VPS'
+scp .\highway-roll.tar.gz "${server}:~/highway-roll-update.tar.gz"
+ssh $server
+```
+
+On the VPS, run the following in the existing game directory. This saves the current source files in a dated backup before replacing them. The existing `.env` stays in place.
+
+```bash
+cd ~/highway-roll &&
+backup="$HOME/highway-roll-$(date +%Y%m%d-%H%M%S).tar.gz" &&
+tar -czf "$backup" Dockerfile .dockerignore .env.example compose.yaml package.json package-lock.json index.html vite.config.js public src server deploy DEPLOY.md &&
+echo "Previous version saved to $backup" &&
+tar -xzf ~/highway-roll-update.tar.gz &&
+sudo docker compose up -d --build --wait game &&
+sudo docker compose exec -T game node deploy/check.mjs http://127.0.0.1:4173 6 &&
+curl -fsS https://higwayroll.alfino.dev/healthz
+```
+
+The six-client check should report working multiplayer, rider contact and a rejected seventh rider. Refresh the game on both devices to load the new client. Choose **Settings → Show FPS and connection** during a test race. The check inside Docker bypasses the network and Nginx. To include the public route, run the [external test](#6-test-from-outside-the-vps) on your PC.
+
+To roll back in that same SSH session, run the following. In a new session set `backup` to the saved path first.
+
+```bash
+cd ~/highway-roll && tar -xzf "$backup" && sudo docker compose up -d --build --wait game
+```
+
+### Rebuilding the upload
+
+When you change the source, refresh the archive in Windows PowerShell before uploading again. This allowlist excludes credentials, node_modules and local test files.
 
 ```powershell
 Set-Location D:\playground\HighwayRoll
 tar.exe -czf highway-roll.tar.gz Dockerfile .dockerignore .env.example compose.yaml package.json package-lock.json index.html vite.config.js public src server deploy DEPLOY.md
-scp .\highway-roll.tar.gz "${server}:~/highway-roll.tar.gz"
 ```
 
-Keep the previous working archive to restore if needed. Update between races. From the VPS game directory, extract the new archive and recreate only this service. Preserve the installed Nginx site and certificate.
+### Stopping the game
 
-```bash
-cd ~/highway-roll && tar -xzf ~/highway-roll.tar.gz && sudo docker compose up -d --build --wait
-curl -fsS https://higwayroll.alfino.dev/healthz
-```
-
-To roll back the app, repeat the update with the previous archive. To stop only this game run `sudo docker compose stop game` inside ~/highway-roll. To resume run `sudo docker compose up -d --wait`.
+To stop only this game run `sudo docker compose stop game` inside ~/highway-roll. To resume run `sudo docker compose up -d --wait`.
 
 To disable the new Nginx route, remove only the installer’s symlink and keep its source file and certificate.
 

@@ -5,27 +5,9 @@ import { batch } from './gear.js'
 
 // A remote athlete always uses the same articulated rig, even at the
 // horizon. Simplify hardware and stitching, never replace a moving pose.
-function wheel(parent, m, x, z, inline) {
-  const w = add(
-    parent,
-    new T.CylinderGeometry(0.046, 0.046, inline ? 0.034 : 0.066, 10),
-    inline ? m.rubber : m.wheel,
-    x,
-    0.047,
-    z
-  )
+function wheel(parent, m, z) {
+  const w = add(parent, new T.CylinderGeometry(0.046, 0.046, 0.034, 10), m.wheel, 0, 0.047, z)
   w.rotation.z = Math.PI / 2
-}
-export function raceBoard(parent, m) {
-  const b = group(parent)
-  box(b, m.rubber, 0, 0.105, 0, 0.24, 0.022, 1.08)
-  for (const s of [-1, 1]) {
-    box(b, m.rubber, 0, 0.13, s * 0.55, 0.19, 0.021, 0.085).rotation.x = -s * 0.31
-    box(b, m.silver, 0, 0.053, s * 0.42, 0.23, 0.037, 0.029)
-    for (const x of [-0.12, 0.12]) wheel(b, m, x, s * 0.42, false)
-  }
-  batch(b)
-  return b
 }
 export function raceBoot(parent, m, inline) {
   const boot = group(parent)
@@ -56,13 +38,36 @@ export function raceBoot(parent, m, inline) {
       0,
       0.8
     ),
-    m.rubber
+    inline ? m.boot : m.rubber
   )
-  box(boot, m.color, 0, 0.085, 0.106, 0.069, 0.031, 0.023)
+  box(boot, inline ? m.buckle : m.color, 0, 0.085, 0.106, 0.069, 0.031, 0.023)
   if (inline) {
     const base = group(boot, 0, -0.096, 0)
-    box(base, m.silver, 0, 0.067, -0.027, 0.03, 0.05, 0.32)
-    for (let i = 0; i < 4; i++) wheel(base, m, 0, -0.16 + i * 0.09, true)
+    box(base, m.frame, 0, 0.067, -0.027, 0.03, 0.05, 0.32)
+    for (let i = 0; i < 4; i++) wheel(base, m, -0.16 + i * 0.09)
+    add(
+      boot,
+      loft(
+        [
+          [0.125, 0.067, 0.081],
+          [0.176, 0.072, 0.078],
+          [0.19, 0.051, 0.056],
+        ],
+        12
+      ),
+      m.boot
+    )
+    add(
+      boot,
+      loft(
+        [
+          [0.14, 0.072, 0.084],
+          [0.162, 0.074, 0.083],
+        ],
+        12
+      ),
+      m.buckle
+    )
   }
   batch(boot)
   return boot

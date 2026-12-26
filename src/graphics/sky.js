@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { geometry, vec, sun, add, outputGLSL } from './math.js'
-import { rng, road } from '../course.js'
+import { rng, sunset, sakura } from '../course.js'
 import { skyLookup, skyMap, haze } from './lighting.js'
 import { shore, bay } from './bay.js'
 
@@ -27,7 +27,7 @@ void main(){
   ${outputGLSL}
 }
 `
-export function sky(scene, noise, time) {
+export function sky(scene, noise, time, course = sunset) {
   const dome = add(
     scene,
     new T.SphereGeometry(9000, 48, 24),
@@ -51,7 +51,7 @@ export function sky(scene, noise, time) {
   dome.renderOrder = 1000
   dome.frustumCulled = false
 
-  const coast = bay(scene)
+  const coast = bay(scene, course === sakura)
   const water = add(
     scene,
     new T.PlaneGeometry(16000, 16000),
@@ -119,13 +119,68 @@ export function sky(scene, noise, time) {
   water.rotation.x = -Math.PI / 2
   water.renderOrder = 95
   water.layers.set(1)
-  mountains(scene, noise)
+  mountains(scene, noise, course)
+  if (course === sakura) volcano(scene, noise)
   return dome
+}
+
+// A broad, truncated cone above the lake. Radial fluting carries the snow
+// farther down the gullies than the wind-scoured intervening ridges.
+function volcano(scene, noise) {
+  const verts = [],
+    indices = [],
+    uv = []
+  const slices = 224,
+    rings = 28
+  for (let i = 0; i <= slices; i++) {
+    const a = (i / slices) * 2 * Math.PI
+    for (let j = 0; j <= rings; j++) {
+      const t = j / rings
+      const az = a + 0.016 * Math.cos(a * 7 + 14 * t)
+      const ridge = Math.sin(az * 57) + 0.74 * Math.cos(az * 21) + 0.42 * Math.sin(az * 103)
+      const radius = 128 + t * 2800 + ridge * (6 + 31 * t)
+      const y = 905 - 1280 * (1 - (1 - t) ** 1.68) + ridge * (4 + 11 * t) + 5 * Math.sin(16 * az)
+      verts.push(698 + radius * Math.sin(a), y, -7030 + radius * Math.cos(a))
+      uv.push(t, ridge)
+      const v = verts.length / 3 - 1
+      if (i && j) indices.push(v - rings - 2, v - 1, v, v, v - rings - 1, v - rings - 2)
+    }
+  }
+  const material = new T.ShaderMaterial({
+    uniforms: { uNoise: { value: noise } },
+    side: T.DoubleSide,
+    vertexShader: `
+      varying vec2 slope;
+      varying vec3 p;
+      void main(){
+        slope=uv;
+        p=position;
+        gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+      }`,
+    fragmentShader: `
+      uniform sampler2D uNoise;
+      varying vec2 slope;
+      varying vec3 p;
+      void main(){
+        vec2 q=vec2(atan(p.x-698.,p.z+7030.)*3.4,slope.x*.91);
+        vec3 grain=texture2D(uNoise,q*.52).rgb;
+        float relief=grain.r*.7+grain.g*.27+slope.y*.13;
+        float sunlit=smoothstep(.21,.84,relief+clamp((p.x-698.)*.00041,-.21,.21));
+        float ice=1.-smoothstep(.128,.156,slope.x+.128*(relief-.57));
+        vec3 rock=mix(vec3(.265,.30,.48),vec3(.604,.528,.649),sunlit);
+        vec3 snow=mix(vec3(.701,.729,.901),vec3(1.,.935,.898),sunlit);
+        vec3 col=mix(rock,snow,ice);
+        float mist=smoothstep(.05,.75,slope.x+.14*(grain.r-.5));
+        col=mix(col,vec3(.94,.802,.799),.12+.65*mist);
+        ${outputGLSL}
+      }`,
+  })
+  add(scene, geometry(verts, indices, uv), material).layers.set(1)
 }
 
 // Receding layers of broken granite ridges. Each contour has smaller fractal
 // spurs so the silhouette remains legible in the golden haze.
-function mountains(scene, noise) {
+function mountains(scene, noise, { road, length }) {
   const rand = rng(732)
   const mat = new T.ShaderMaterial({
     vertexColors: true,
@@ -161,9 +216,10 @@ function mountains(scene, noise) {
         vec4 ridged=textureLod(uNoise,fissure,.63);
         vec4 forest=textureLod(uNoise,ground*.016,.78);
         float trees=smoothstep(.18,.79,slope.y+.45*(relief.r-.5)+.27*(forest.b-.5));
-        vec3 mineral=mix(vec3(.241,.204,.203),vec3(.43,.356,.282),ridged.r);
-        vec3 pine=vec3(.132,.158,.155)+.23*(forest.r-.5)+.235*(forest.g-.5)+.171*(relief.a-.5);
-        vec3 surface=mix(mineral,pine,trees)*base;
+        vec3 mineral=mix(vec3(.241,.204,.203),vec3(.46,.386,.322),ridged.r);
+        vec3 pine=vec3(.125,.168,.153)+.23*(forest.r-.5)+.235*(forest.g-.5)+.171*(relief.a-.5);
+        float outcrop=smoothstep(.51,.78,relief.a*.43+ridged.r*.51+forest.r*.29);
+        vec3 surface=mix(mineral,pine,trees*(1.-.92*outcrop))*base;
         float light=max(0.,dot(slope,uSun)*.76+.68*(ridged.a-.5)+.87*(relief.r-.5));
         light*=.58+.49*forest.r;
         float ridge=smoothstep(.277,.635,ridged.a+.177*(relief.r-.5));
@@ -227,15 +283,16 @@ function mountains(scene, noise) {
     const verts = [],
       indices = [],
       colors = []
-    for (let i = 0; i <= 80; i++) {
-      const s = (i + 80 * b) * 13 - 1710
-      for (let j = 0; j <= 15; j++) {
-        const t = j / 10
+    const rows = 25
+    for (let i = 0; i <= 160; i++) {
+      const s = (i + 160 * b) * 6.5 - 1710
+      for (let j = 0; j < rows; j++) {
+        const t = j / 16
         const { x, y } = shore(s, t)
         verts.push(x, y, -s)
         colors.push(0.94, 0.969, 1)
-        const v = i * 16 + j
-        if (i && j) indices.push(v - 17, v - 16, v, v, v - 1, v - 17)
+        const v = i * rows + j
+        if (i && j) indices.push(v - rows - 1, v - rows, v, v, v - 1, v - rows - 1)
       }
     }
     add(scene, geometry(verts, indices, null, colors), mat).layers.set(1)
@@ -244,7 +301,7 @@ function mountains(scene, noise) {
   const verts = [],
     colors = [],
     indices = []
-  for (let i = 0; i <= 460; i++) {
+  for (let i = 0; i <= (length + 480) / 8; i++) {
     const s = i * 8 - 130,
       p = road(s)
     const edge = 300 + 145 * Math.sin(s * 0.006) + 90 * Math.cos(s * 0.012) + 34 * Math.sin(s * 0.029)
@@ -254,7 +311,9 @@ function mountains(scene, noise) {
         -340,
         p.y - (75 + 42 * Math.sin(s * 0.008)) * (0.6 + t) + (0.4 + Math.cos(s * 0.025)) * (1 - t) * 15
       )
-      const y = h - (h + 316) * Math.pow(t, 3) + rand() * 5
+      // The first row is directly below the lanes. Roughness must never
+      // lift the hillside through the asphalt on the shallow final descent.
+      const y = Math.min(p.y - 20, h - (h + 316) * Math.pow(t, 3) + rand() * 5)
       verts.push(p.x + edge * t - 8 + rand() * 3, y, p.z)
       const shade = 0.042 * rand()
       colors.push(0.86 + shade, 0.912 + shade, 0.964 + shade)

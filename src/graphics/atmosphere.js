@@ -7,6 +7,8 @@ import { sun } from './math.js'
 const fragmentShader = /* glsl */ `
 uniform sampler2D uNoise;
 uniform vec3 uSun;
+uniform int uLayers;
+uniform bool uSpring;
 varying vec2 st;
 
 float layer(vec2 point) {
@@ -44,8 +46,9 @@ void main(){
   vec2 drift=vec2(.413,.171);
   float coverage=.487+.132*exp(-angle*5.);
   float jitter=texture2D(uNoise,gl_FragCoord.xy/512.).b-.5;
-  for(int i=0;i<10;i++){
-    float h=(float(i)+.5+jitter*.4)*.1;
+  for(int i=0;i<20;i++){
+    if(i>=uLayers) break;
+    float h=(float(i)+.5+jitter*.4)/float(uLayers);
     vec2 p=drift+hit*(.98+.168*h)+vec2(-.023,.008)*h;
     float shape=layer(p);
     float base=coverage+.14*abs(h-.44)+.067*h*h;
@@ -61,7 +64,7 @@ void main(){
       vec3 pink=mix(vec3(.97,.579,.422),vec3(1.26,.855,.575),sunward);
       vec3 light=mix(blue,pink,clamp(.06+.61*diff+.49*scatter+.27*rim-.16*density,0.,1.));
       light+=warm*sunward*(.24+.39*rim);
-      float absorb=1.-exp(-density*.59);
+      float absorb=1.-exp(-density*5.9/float(uLayers));
       cloud+=light*trans*absorb;
       trans*=1.-absorb;
     }
@@ -70,11 +73,18 @@ void main(){
   float fade=smoothstep(.007,.076,y)*.984;
   vec3 col=mix(sky,cloud+sky*trans,fade);
   col=mix(col,haze+.05,(1.-smoothstep(0.,.062,y))*.65);
+  if(uSpring){
+    vec3 dawn=mix(vec3(1.,.798,.811),vec3(.42,.69,.89),smoothstep(.018,.33,y));
+    col=mix(col*vec3(.98,1.05,1.21),dawn,.37);
+    col+=vec3(.075,.042,.035)*trans;
+  }
   gl_FragColor=vec4(col/1.32,mix(1.,trans,fade));
 }`
 
 export function atmosphere(renderer, noise) {
-  const target = new T.WebGLRenderTarget(2304, 352, { depthBuffer: false, stencilBuffer: false })
+  const target = new T.WebGLRenderTarget(1, 1, { depthBuffer: false, stencilBuffer: false })
+  const layers = { value: 10 }
+  const spring = { value: false }
   target.texture.wrapS = T.RepeatWrapping
   target.texture.minFilter = T.LinearMipmapLinearFilter
   target.texture.generateMipmaps = true
@@ -82,7 +92,7 @@ export function atmosphere(renderer, noise) {
   const bake = new T.Mesh(
     new T.PlaneGeometry(2, 2),
     new T.ShaderMaterial({
-      uniforms: { uSun: { value: sun }, uNoise: { value: noise } },
+      uniforms: { uSun: { value: sun }, uNoise: { value: noise }, uLayers: layers, uSpring: spring },
       depthTest: false,
       depthWrite: false,
       vertexShader: `
@@ -98,7 +108,14 @@ export function atmosphere(renderer, noise) {
     renderer.render(bake, camera)
     renderer.setRenderTarget(old)
   }
-  render()
+  function resize(ultra, dawn) {
+    const w = ultra ? 4096 : 2304
+    if (target.width === w && spring.value === dawn) return
+    spring.value = dawn
+    target.setSize(w, ultra ? 640 : 352)
+    layers.value = ultra ? 20 : 10
+    render()
+  }
   renderer.domElement.addEventListener('webglcontextrestored', render)
-  return target.texture
+  return { texture: target.texture, resize }
 }

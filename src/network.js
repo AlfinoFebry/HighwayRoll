@@ -1,20 +1,48 @@
-import { createRider, STEP, step } from './simulation.js'
-import { damp, clamp } from './course.js'
-import { heading, rotationBetween } from './motion.js'
+import { racePlayback } from './playback.js'
+import { courseById } from './course.js'
+import { frameVersion, unpackFrame } from './frames.js'
+
+// Shader uploads during a countdown can hold the browser's first pong
+// for hundreds of milliseconds. Get a median during the countdown, then
+// probe once a second. Never pile up requests on a slow connection.
+export function racePing() {
+  const values = []
+  let sent = -Infinity,
+    waiting = false,
+    median = 0
+  return {
+    probe(now) {
+      const interval = waiting ? 4000 : values.length < 5 ? 400 : 1000
+      if (now - sent < interval) return null
+      waiting = true
+      sent = Math.floor(now)
+      return sent
+    },
+    reply(id, now) {
+      if (!waiting || id !== sent) return
+      waiting = false
+      values.push(Math.max(0, now - sent))
+      if (values.length > 5) values.shift()
+      const sorted = values.slice().sort((a, b) => a - b)
+      const center = sorted.length >> 1
+      median = (sorted[center] + sorted[(sorted.length - 1) >> 1]) / 2
+    },
+    get ms() {
+      return median
+    },
+  }
+}
 
 export function online(events) {
   let socket,
     connecting,
     slot = 0,
     room = null,
-    stamp = 0,
-    tick = 0,
-    lastInput = '',
+    playback,
+    seq = 0,
+    lastInput,
     lastSent = 0,
-    jump = false
-  let snapshots = new Map(),
-    visuals = new Map(),
-    remaining = null
+    ping = racePing()
   const send = (data) => {
     if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data))
   }
@@ -26,12 +54,8 @@ export function online(events) {
     }
     room = null
     socket = null
-    tick = 0
-    remaining = null
-    jump = false
-    lastInput = ''
-    snapshots.clear()
-    visuals.clear()
+    playback = lastInput = null
+    seq = lastSent = 0
   }
   function connect(request) {
     leave()
@@ -41,7 +65,7 @@ export function online(events) {
       leave()
       events.error('The race server took too long to respond. Try again.')
     }, 8500)
-    ws.onopen = () => send(request)
+    ws.onopen = () => send({ ...request, frames: frameVersion })
     ws.onclose = () => {
       const hadRoom = !!room
       leave()
@@ -52,7 +76,8 @@ export function online(events) {
       )
     }
     ws.onmessage = (e) => {
-      const msg = JSON.parse(e.data)
+      const packet = JSON.parse(e.data)
+      const msg = packet.type === 'pack' ? unpackFrame(packet) : packet
       if (msg.type === 'error') {
         leave()
         events.error(msg.message)
@@ -63,79 +88,51 @@ export function online(events) {
       }
       if (msg.type === 'room') {
         const before = room?.phase
+        // Lobby changes re-send the entire roster. Reuse existing gear so
+        // joining/leaving doesn't rebuild everyone else's animated meshes.
+        for (const rider of msg.riders) {
+          const prior = room?.riders.find((p) => p.slot === rider.slot)
+          if (prior && JSON.stringify(prior.gear) === JSON.stringify(rider.gear)) rider.gear = prior.gear
+        }
         room = msg
         if (room.phase === 'race' && before !== 'race') {
-          stamp = performance.now()
-          tick = -180
-          remaining = null
-          snapshots.clear()
-          visuals.clear()
-          for (const entry of room.riders) snapshots.set(entry.slot, createRider(entry.slot))
+          seq = 0
+          lastInput = null
+          ping = racePing()
+          playback = racePlayback(slot, room.riders, performance.now(), courseById(room.map))
         }
         events.room(room, slot, before)
       }
-      if (msg.type === 'frame') {
-        tick = msg.tick
-        stamp = performance.now()
-        remaining = msg.remaining
-        for (const { slot, r } of msg.states) snapshots.set(slot, r)
+      if (msg.type === 'pong') ping.reply(msg.id, performance.now())
+      if (msg.type === 'frame' && playback) {
+        playback.receive(msg, performance.now(), ping.ms)
         events.frame?.(msg)
       }
     }
   }
 
-  function update(input, dt) {
-    const current = performance.now()
-    const packet = JSON.stringify(input)
-    if (packet !== lastInput && (current - lastSent >= 30 || input.jump !== jump)) {
-      send({ type: 'input', ...input })
-      lastSent = current
-      lastInput = packet
-      jump = input.jump
+  function update(input, frameTime) {
+    const now = performance.now()
+    const id = ping.probe(now)
+    if (id !== null) send({ type: 'ping', id })
+    // Never lose a brief button tap. Throttle only analog changes while
+    // turning in the same direction.
+    const discrete =
+      !lastInput ||
+      input.tuck !== lastInput.tuck ||
+      input.brake !== lastInput.brake ||
+      input.slide !== lastInput.slide ||
+      input.jump !== lastInput.jump ||
+      Math.sign(input.turn) !== Math.sign(lastInput.turn)
+    if (discrete || (input.turn !== lastInput.turn && now - lastSent >= 25)) {
+      send({ type: 'input', seq: ++seq, ...input })
+      playback.control(input, seq)
+      lastInput = input
+      lastSent = now
     }
-    // Project the most recent server tick by at most 160 ms. Corrections
-    // only affect the display. Awards and finish order always use host data.
-    const offset = room.phase === 'race' ? clamp((current - stamp) * 0.001, 0, 0.16) : 0
-    const time = tick * STEP + offset
-    const others = []
-    let me
-    for (const p of room.riders) {
-      const state = snapshots.get(p.slot)
-      if (!state || !p.online) continue
-      const r = { ...state }
-      const local = p.slot === slot
-      if (!r.finish && time > 0 && room.phase === 'race') {
-        if (local) {
-          const steps = Math.round(offset / STEP)
-          for (let i = 0; i < steps; i++) step(r, input, (tick + i) * STEP)
-          r.finish = 0
-        } else {
-          r.s += r.speed * offset
-          r.x += r.lateral * offset
-          if (r.height > 0) {
-            r.spin += r.spinRate * offset
-            r.height = Math.max(0, r.height + r.vy * offset - 5.5 * offset * offset)
-            r.vy -= 11 * offset
-          }
-          r.land = Math.max(0, r.land - offset)
-        }
-      }
-      r.yaw = heading(r)
-      const prev = visuals.get(p.slot)
-      if (prev && time > 0 && !r.finish) {
-        for (const key of ['x', 'lean', 'drift', 'height', 'tuck']) r[key] = damp(prev[key], r[key], 27, dt)
-        // A positive tail from damping height would keep spray disabled
-        // for the remainder of the race. Settle fully on the road.
-        if (!r.air && r.height < 0.014) r.height = 0
-        const predicted = prev.yaw + prev.spinRate * dt
-        r.yaw = predicted + rotationBetween(predicted, r.yaw) * (1 - Math.exp(-dt * 25))
-        r.s = damp(prev.s + prev.speed * dt, r.s, 18, dt)
-      }
-      visuals.set(p.slot, r)
-      if (local) me = r
-      else others.push({ ...p, r })
-    }
-    return { time, me, others, remaining }
+    // Sample motion at the display timestamp. Callback scheduling and
+    // WebSocket parsing can happen a few milliseconds after that instant.
+    return playback.sample(frameTime, room.riders)
   }
   return {
     connect,
@@ -148,6 +145,7 @@ export function online(events) {
     get room() {
       return room
     },
-    results: () => room.riders.map((p) => ({ ...p, r: snapshots.get(p.slot) })),
+    results: () => playback.results(room.riders),
+    stats: () => ({ ping: Math.round(ping.ms), ...playback?.stats(performance.now()) }),
   }
 }

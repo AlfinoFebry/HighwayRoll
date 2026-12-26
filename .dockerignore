@@ -5,6 +5,9 @@
 !vite.config.js
 !server/
 !server/**
+!deploy/
+deploy/*
+!deploy/check.mjs
 !src/
 !src/**
 !public/

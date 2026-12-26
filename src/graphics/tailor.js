@@ -1,6 +1,8 @@
 import * as T from 'three'
 import { canvasTexture, geometry, paint } from './math.js'
 import { rng } from '../course.js'
+import { loadout } from '../loadout.js'
+import { kits, wheels, decks, boots } from '../finishes.js'
 
 // Tailored horizontal cross sections [height, width radius, depth radius, z offset].
 // The seam faces forward so the back of each jacket has continuous print UVs.
@@ -58,7 +60,6 @@ function bars(ctx, x, y, width, rise, color) {
   for (let i = 0; i < 3; i++) ctx.fillRect((width * i) / 3, 0, width * 0.24, rise)
   ctx.restore()
 }
-export const kits = ['#e83f1e', '#138cba', '#ec991d', '#189266', '#824bb9', '#de305d']
 const bone = '#ece7d8',
   ink = '#17191f'
 function raceNumber(ctx, text, x, y, size, large = false) {
@@ -78,7 +79,7 @@ function raceNumber(ctx, text, x, y, size, large = false) {
   ctx.restore()
 }
 
-export function wardrobe(slot, detail = true) {
+export function wardrobe(slot, detail = true, choice, inline = false) {
   const texture = (w, h, draw) =>
     detail
       ? canvasTexture(w, h, draw)
@@ -86,10 +87,14 @@ export function wardrobe(slot, detail = true) {
           ctx.scale(0.5, 0.5)
           draw(ctx, w, h)
         })
-  const kit = kits[slot],
-    num = ['07', '12', '24', '33', '54', '86'][slot]
+  const gear = loadout(choice, slot)
+  const kit = kits[gear.jersey][1],
+    lid = kits[gear.helmet][1]
+  const num = String(gear.number).padStart(2, '0')
+  const midnight = gear.pattern === 2
+  const light = gear.pattern === 0 || (gear.pattern === 1 && gear.jersey === 6)
   const jacket = texture(1024, 512, (ctx, w, h) => {
-    ctx.fillStyle = slot ? kit : bone
+    ctx.fillStyle = midnight ? ink : gear.pattern === 1 ? kit : bone
     ctx.fillRect(0, 0, w, h)
     ctx.fillStyle = kit
     ctx.fillRect(0, 0, w, 101)
@@ -124,12 +129,25 @@ export function wardrobe(slot, detail = true) {
       ctx.fill()
       ctx.restore()
     }
-    ctx.fillStyle = slot ? bone : ink
+    if (midnight) {
+      ctx.save()
+      ctx.transform(1, -0.45, 0, 1, 0, 0)
+      ctx.fillStyle = kit
+      for (const y of [393, 415, 548, 569]) ctx.fillRect(0, y, w, 12)
+      ctx.fillStyle = '#fff5eb22'
+      for (let x = 0; x < w; x += 24)
+        for (let y = 431; y < 546; y += 24) ctx.fillRect(x + (y % 48 < 24 ? 12 : 0), y, 12, 12)
+      ctx.restore()
+    } else if (gear.pattern === 1) {
+      ctx.fillStyle = '#11162742'
+      for (let x = 0; x < w; x += 28) ctx.fillRect(x, 125, 3, 311)
+    }
+    ctx.fillStyle = light ? ink : bone
     ctx.textAlign = 'center'
     ctx.font = 'italic 900 25px Arial'
     ctx.fillText('H I G H W A Y', 512, 168)
-    raceNumber(ctx, num, 501, 340, 158, !slot)
-    bars(ctx, 486, 376, 65, 14, slot ? bone : kit)
+    raceNumber(ctx, num, 501, 340, 158, light)
+    bars(ctx, 486, 376, 65, 14, gear.pattern === 1 ? bone : kit)
     ctx.fillStyle = bone
     ctx.fillRect(600, 458, 65, 21)
     ctx.fillStyle = ink
@@ -158,10 +176,13 @@ export function wardrobe(slot, detail = true) {
     fabric(ctx, w, h)
   })
   const helmet = texture(1024, 512, (ctx, w, h) => {
-    ctx.fillStyle = '#10131a'
+    ctx.fillStyle = lid
     ctx.fillRect(0, 0, w, h)
-    ctx.fillStyle = kit
-    ctx.fillRect(445, 0, 134, h)
+    ctx.fillStyle = '#10131a'
+    ctx.fillRect(0, 0, 429, 308)
+    ctx.fillRect(595, 0, 429, 308)
+    ctx.fillRect(0, 365, w, h)
+    ctx.fillStyle = lid
     ctx.fillRect(0, 310, w, 45)
     ctx.fillStyle = bone
     ctx.fillRect(429, 0, 8, 308)
@@ -233,6 +254,11 @@ export function wardrobe(slot, detail = true) {
     white: paint(0xf3e4cb),
     visor: paint(0x171625, { roughness: 0.075, metalness: 0.53 }),
     silver: paint(0xd1c8b6, { metalness: 0.54, roughness: 0.36 }),
-    wheel: paint(0xff8b26, { roughness: 0.36 }),
+    wheel: paint(wheels[inline ? gear.rollers : gear.wheels][1], { roughness: 0.36 }),
+    deck: gear.deck,
+    edge: paint(decks[gear.deck][3]),
+    boot: paint(boots[gear.boots][1], { roughness: 0.44 }),
+    buckle: paint(boots[gear.boots][2]),
+    frame: paint(boots[gear.boots][3], { metalness: 0.35 }),
   }
 }

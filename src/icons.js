@@ -1,4 +1,10 @@
 const shapes = {
+  sunset:
+    '<path d="M2 15h20M5 18.5h14M9 22h6M6.5 15a5.5 5.5 0 0 1 11 0M12 3v3M4 6.5l2.1 2.1M20 6.5l-2.1 2.1M2 11l1.5.4M22 11l-1.5.4"/>',
+  sakura:
+    '<path d="M1.5 3Q12 5.5 22.5 3M3 6Q12 7.8 21 6M3.5 11h17M7 7l-1 14m11-14 1 14M12 7v4M5 21h2m10 0h2"/>',
+  display: '<rect x="2" y="3" width="20" height="14" rx="2"/><path d="M12 17v4m-5 0h10"/>',
+  jersey: '<path d="M8 3 2 6l1.8 6L7 10v11h10V10l3.2 2L22 6l-6-3a4 4 0 0 1-8 0Z"/><path d="M10 10h4l-3 6"/>',
   volume: '<path d="M11 4 5 9H2v6h3l6 5zM15 8q4 4 0 8m3-11q7 7 0 14"/>',
   muted: '<path d="M11 4 5 9H2v6h3l6 5zM16 9l6 6m0-6-6 6"/>',
   expand:

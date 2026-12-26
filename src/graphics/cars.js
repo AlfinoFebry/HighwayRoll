@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { clamp, traffic, vehicleAt, trafficLane } from '../course.js'
+import { clamp, sunset, vehicleAt } from '../course.js'
 import { add, at, group, vec, sun, canvasTexture, outputGLSL } from './math.js'
 import { bodywork } from './bodywork.js'
 import { environment, skyMap } from './lighting.js'
@@ -155,7 +155,7 @@ export function vehicles(scene) {
   // The pavement uses road coordinates to cast soft contacts and light
   // streaks without a separate decal draw, even with planar reflections off.
   const contacts = [new T.Vector4(), new T.Vector4()]
-  function update(s, time, x) {
+  function update(s, time, x, { road, traffic, trafficLane } = sunset) {
     for (const car of pool) car.root.visible = false
     for (const p of contacts) p.set(0, -1000, 0, 0)
     function show(d, lane, model, up, slope = 0) {
@@ -169,7 +169,7 @@ export function vehicles(scene) {
       const alpha = far * far * (3 - 2 * far) * behind * behind * (3 - 2 * behind)
       root.visible = alpha > 0
       if (!root.visible) return
-      at(root, d, lane)
+      at(root, road(d, lane))
       root.rotateY(-Math.atan(slope))
       body.rotation.y = up ? Math.PI : 0
       uniforms.uVisibility.value = alpha

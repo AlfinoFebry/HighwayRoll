@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { rng } from '../course.js'
+import { shore } from './bay.js'
 import { outputGLSL, sun } from './math.js'
 import { haze } from './lighting.js'
 
@@ -119,20 +120,99 @@ export function forestTexture() {
   return tex
 }
 
+// Thousands of pines share one instanced strip. At this distance an
+// entire stand projects to only a handful of pixels above the ridge.
+export function farForest(scene, texture) {
+  const rand = rng(4279)
+  const centers = [],
+    data = []
+  for (let i = 0; i < 9400; i++) {
+    const s = rand() * 5250 - 530
+    const t = 0.385 + rand() * 0.72
+    const p = shore(s, t)
+    if (p.y < -282 || Math.cos(t * 21 + s * 0.035) + Math.sin(s * 0.02 - t * 9) < -1.45) continue
+    centers.push(p.x, p.y - 4, p.z)
+    data.push(7.4 + rand() * 14.8, 0.79 + rand() * 0.53, rand() < 0.5 ? -1 : 1)
+  }
+  const g = new T.InstancedBufferGeometry()
+  g.setAttribute('position', new T.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0.5, 1, 0, -0.5, 1, 0], 3))
+  g.setIndex([0, 1, 2, 2, 3, 0])
+  g.setAttribute('base', new T.InstancedBufferAttribute(new Float32Array(centers), 3))
+  g.setAttribute('tuft', new T.InstancedBufferAttribute(new Float32Array(data), 3))
+  g.instanceCount = centers.length / 3
+  const mat = new T.ShaderMaterial({
+    uniforms: { uMap: { value: texture }, uSun: { value: sun } },
+    side: T.DoubleSide,
+    vertexShader: `
+      attribute vec3 base,tuft;
+      varying vec2 st;
+      varying vec3 light;
+      varying vec3 fog;
+      uniform vec3 uSun;
+      ${haze}
+      void main(){
+        st=vec2(.5+position.x*tuft.z,position.y);
+        vec3 ray=base-cameraPosition;
+        float d=length(ray);
+        vec3 v=ray/d;
+        float mist=1.-smoothstep(-318.,-26.,base.y+24.);
+        float clear=exp(-d*(.00039+mist*.000317));
+        fog=scatterColor(v,uSun)*(1.-clear)+.057*mist*mist;
+        float rim=exp(-length(v-uSun)*5.7);
+        fog+=vec3(.398,.199,.064)*rim*smoothstep(0.,1560.,d);
+        light=vec3(clear*tuft.y*(.52+.48*st.y));
+        vec3 p=base;
+        p.xz+=normalize(vec2(v.z,-v.x))*position.x*tuft.x*2.34;
+        p.y+=st.y*tuft.x;
+        gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+      }`,
+    fragmentShader: `
+      varying vec2 st;
+      varying vec3 light,fog;
+      uniform sampler2D uMap;
+      void main(){
+        vec4 texel=texture2D(uMap,st);
+        if(texel.a<.32)discard;
+        vec3 col=fog+light*texel.rgb/texel.a;
+        ${outputGLSL}
+      }`,
+  })
+  const mesh = new T.Mesh(g, mat)
+  mesh.layers.set(1)
+  mesh.frustumCulled = false
+  scene.add(mesh)
+  return mesh
+}
+
 export function foliage(texture, grass = false) {
   return new T.ShaderMaterial({
     uniforms: { uMap: { value: texture }, uSun: { value: sun } },
     vertexColors: true,
     side: T.DoubleSide,
     vertexShader: `
+      ${grass ? '' : 'attribute vec3 across;'}
       varying vec2 vUv;
       varying float tint;
       varying vec3 dir;
       void main(){
         tint=color.r;
         vUv=uv;
-        dir=position-cameraPosition;
-        gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+        vec3 world=position;
+        ${
+          grass
+            ? ''
+            : `
+          // Turn distant silhouettes about their trunk. Vary the width
+          // with the original growth axis, without ever going edge-on.
+          vec2 root=position.xz-across.xy;
+          vec2 eye=cameraPosition.xz-root;
+          vec2 side=normalize(vec2(eye.y,-eye.x));
+          float span=.78+.21*abs(dot(normalize(across.xy),side));
+          world.xz=root+side*span*across.z;
+        `
+        }
+        dir=world-cameraPosition;
+        gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);
       }`,
     fragmentShader: `
       varying vec2 vUv;

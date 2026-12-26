@@ -1,9 +1,9 @@
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
-import { road, LENGTH, rng, ramps, rampLength, rampHalfWidth, rampHeight } from '../course.js'
+import { rng, rampLength, rampHalfWidth, rampHeight, sakura } from '../course.js'
 import { add, group, at, geometry, canvasTexture, paint, vec, basic, glow, box, rod } from './math.js'
 
-function rail(parent, material, start) {
+function rail(parent, material, start, road) {
   const vertices = [],
     colors = [],
     uv = [],
@@ -82,7 +82,7 @@ function hardware(parent, start, materials) {
   const steel = [],
     reflectors = []
   const block = (list, s, x, y, w, h, d, color) => {
-    const o = at(new T.Object3D(), s, x, y)
+    const o = at(new T.Object3D(), materials.road(s, x, y))
     o.scale.set(w, h, d)
     o.updateMatrix()
     list.push([o.matrix, new T.Color(color)])
@@ -120,7 +120,7 @@ function hardware(parent, start, materials) {
 }
 
 function lamp(parent, materials, s) {
-  const stand = at(group(parent), s, -5.97)
+  const stand = at(group(parent), materials.road(s, -5.97))
   const grey = materials.pole
   rod(stand, grey, vec(), vec(0, 7), 0.068, true)
   rod(stand, grey, vec(0, 6.9), vec(0.48, 7.47), 0.066)
@@ -130,7 +130,7 @@ function lamp(parent, materials, s) {
   glow(stand, materials.glow, 0xffab57, 2.69, 7.39, 0.07, 2.7, 2.33, 0.61)
 }
 function marker(parent, materials, s, dir) {
-  const stand = at(group(parent), s, dir < 0 ? 6.21 : -6.07)
+  const stand = at(group(parent), materials.road(s, dir < 0 ? 6.21 : -6.07))
   rod(stand, materials.pole, vec(), vec(0, 1.94, 0), 0.041)
   const face = add(stand, materials.sign, materials[dir < 0 ? 'left' : 'right'], 0, 1.75, 0.067)
   face.rotation.y = dir * 0.26
@@ -191,8 +191,8 @@ function rampTexture() {
   })
 }
 
-function finishLine(scene, materials) {
-  const groupAtEnd = at(group(scene), LENGTH)
+function finishLine(scene, materials, end) {
+  const groupAtEnd = at(group(scene), end)
   const flag = canvasTexture(1024, 128, (ctx, w, h) => {
     ctx.fillStyle = '#181a20'
     ctx.fillRect(0, 0, w, h)
@@ -223,11 +223,18 @@ function finishLine(scene, materials) {
   line.rotation.x = -Math.PI / 2
   return groupAtEnd
 }
-export function roadside(scene, glowMap) {
+export function roadside(scene, glowMap, course) {
+  const { road, length, ramps } = course
   const railMap = metalTexture()
   railMap.wrapS = railMap.wrapT = T.RepeatWrapping
   const m = {
-    rail: paint(0xffffff, { map: railMap, vertexColors: true, roughness: 0.39, side: T.DoubleSide }),
+    road,
+    rail: paint(course === sakura ? 0xe8573a : 0xffffff, {
+      map: railMap,
+      vertexColors: true,
+      roughness: 0.39,
+      side: T.DoubleSide,
+    }),
     pole: paint(0x575352),
     steel: paint(0xffffff),
     glints: basic(0xffffff),
@@ -240,20 +247,20 @@ export function roadside(scene, glowMap) {
   }
   const mat = paint(0xffffff, { map: rampTexture() })
   const chunks = []
-  for (let s = -80; s < LENGTH + 160; s += 80) {
+  for (let s = -80; s < length + 160; s += 80) {
     const part = group(scene),
       detail = group(part)
-    rail(part, m.rail, s)
+    rail(part, m.rail, s, road)
     hardware(detail, s, m)
-    if (s % 160 === 0) lamp(part, m, s + 31)
+    if (course !== sakura && s % 160 === 0) lamp(part, m, s + 31)
     for (let k = s + 6; k < s + 80; k += 20) {
       const curve = road(k + 10).heading - road(k - 10).heading
-      if (Math.abs(curve) > 0.127 || k === 26) marker(part, m, k, Math.sign(curve))
+      if (Math.abs(curve) > 0.127 || (course !== sakura && k === 26)) marker(part, m, k, Math.sign(curve))
     }
     batchSigns(part)
     for (const [d, x] of ramps)
       if (d >= s && d < s + 80) {
-        const root = at(group(part), d, x)
+        const root = at(group(part), road(d, x))
         const panel = box(
           root,
           mat,
@@ -270,7 +277,7 @@ export function roadside(scene, glowMap) {
       }
     chunks.push({ part, detail, s, mirror: null })
   }
-  const finish = finishLine(scene, m)
+  const finish = finishLine(scene, m, road(length))
   return (s, range) => {
     for (const c of chunks) {
       c.part.visible = c.s > s - 110 && c.s < s + Math.min(range, 400)
@@ -281,6 +288,6 @@ export function roadside(scene, glowMap) {
         c.part.traverse((o) => o.layers.set(mirror ? 0 : 1))
       }
     }
-    finish.visible = s > LENGTH - 500
+    finish.visible = s > length - 500
   }
 }

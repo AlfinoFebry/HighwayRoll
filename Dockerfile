@@ -15,7 +15,8 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules/ws ./node_modules/ws
 COPY --from=build /app/dist ./dist
 COPY server/index.js server/assets.js server/races.js ./server/
-COPY src/course.js src/simulation.js ./src/
+COPY deploy/check.mjs ./deploy/
+COPY src/course.js src/simulation.js src/contacts.js src/loadout.js src/frames.js ./src/
 USER node
 EXPOSE 4173
 HEALTHCHECK --interval=15s --timeout=4s --start-period=5s --retries=3 \

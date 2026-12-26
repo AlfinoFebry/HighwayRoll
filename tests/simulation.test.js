@@ -2,12 +2,13 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   LENGTH,
+  courses,
+  sakura,
   road,
   EDGE,
   ramps,
   vehicleAt,
   traffic,
-  trafficLane,
   corners,
   rampLength,
   rampHalfWidth,
@@ -20,31 +21,46 @@ function ride(r, seconds, control = {}, start = 0) {
   return r
 }
 
-test('course descends continuously with parallel lanes and clear ramps', () => {
-  let peak = 0
-  for (let i = 0; i < LENGTH; i++) {
-    const a = road(i),
-      b = road(i + 1),
-      offset = road(i, 4)
-    assert.ok(b.y < a.y)
-    assert.ok(Math.abs(Math.hypot(a.x - b.x, a.z - b.z) - 1) < 1e-6)
-    assert.ok(Math.abs(Math.hypot(a.x - offset.x, a.z - offset.z) - 4) < 1e-6)
-    assert.ok(Math.abs(a.heading - b.heading) < 0.032)
-    assert.ok(Math.abs(a.bank - b.bank) < 0.004)
-    peak = Math.max(peak, Math.abs(a.curvature))
+for (const { name, length: LENGTH, road, ramps, traffic, trafficLane, corners } of courses)
+  test(name + ' descends continuously with parallel lanes and clear ramps', () => {
+    let peak = 0
+    for (let i = 0; i < LENGTH; i++) {
+      const a = road(i),
+        b = road(i + 1),
+        offset = road(i, 4)
+      assert.ok(b.y < a.y)
+      assert.ok(Math.abs(Math.hypot(a.x - b.x, a.z - b.z) - 1) < 1e-6)
+      assert.ok(Math.abs(Math.hypot(a.x - offset.x, a.z - offset.z) - 4) < 1e-6)
+      assert.ok(Math.abs(a.heading - b.heading) < 0.032)
+      assert.ok(Math.abs(a.bank - b.bank) < 0.004)
+      peak = Math.max(peak, Math.abs(a.curvature))
+    }
+    assert.ok(1 / peak > 31 && 1 / peak < 36)
+    assert.ok(corners.length >= 16 && corners.filter((c) => c.tight).length >= 6)
+    for (const [s, x] of ramps) {
+      assert.ok(Math.abs(x) + 1 < EDGE)
+      assert.ok(s > 5 && s < LENGTH)
+      assert.ok(Math.abs(road(s).curvature) < 0.008)
+      for (const car of traffic)
+        for (let t = s - rampLength; t <= s + 0.2; t += 0.5) {
+          assert.ok(Math.abs(x - trafficLane(car, t)) > rampHalfWidth + 1)
+          assert.ok(Math.abs(trafficLane(car, t)) < 5)
+        }
+    }
+  })
+
+test('Sakura Ridge traffic keeps left and the same inputs produce the same full solo ride', () => {
+  for (const car of sakura.traffic) assert.ok(car.v * car.lane < 0)
+  const input = { ...emptyInput(), tuck: true }
+  const run = () => {
+    const r = createRider()
+    for (let i = 0; i < 60 * 220 && !r.finish; i++) step(r, input, i * STEP, STEP, sakura)
+    return r
   }
-  assert.ok(1 / peak > 31 && 1 / peak < 36)
-  assert.ok(corners.length >= 16 && corners.filter((c) => c.tight).length >= 6)
-  for (const [s, x] of ramps) {
-    assert.ok(Math.abs(x) + 1 < EDGE)
-    assert.ok(s > 5 && s < LENGTH)
-    assert.ok(Math.abs(road(s).curvature) < 0.008)
-    for (const car of traffic)
-      for (let t = s - rampLength; t <= s + 0.2; t += 0.5) {
-        assert.ok(Math.abs(x - trafficLane(car, t)) > rampHalfWidth + 1)
-        assert.ok(Math.abs(trafficLane(car, t)) < 5)
-      }
-  }
+  const first = run()
+  assert.equal(first.s, sakura.length)
+  assert.ok(first.finish > 60 && first.finish < 220)
+  assert.deepEqual(run(), first)
 })
 
 test('repeatable runs reach the line in both stances and freeze their time', () => {

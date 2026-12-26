@@ -1,5 +1,5 @@
 import { icon, boardIcon, inlineIcon, wordmark } from './icons.js'
-import { COURSE, LENGTH } from './course.js'
+import { courses } from './course.js'
 import './style.css'
 
 export const $ = (selector) => document.querySelector(selector)
@@ -15,21 +15,44 @@ export const formatTime = (t) =>
   String(Math.floor(t * 100) % 100).padStart(2, '0')
 export const number = (n) => n.toLocaleString('en-US')
 export const distance = (d) => (d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1) + ' km')
+export const safe = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
+  )
+
+export const ridePicker = `<div class="gear" role="group" aria-label="Choose your ride">
+  <button data-action="longboard" aria-pressed="true">${boardIcon}Longboard</button>
+  <button data-action="inline" aria-pressed="false">${inlineIcon}Inline skates</button>
+</div>`
+
+export const mapPicker = `<div class="maps" role="group" aria-label="Choose a map">
+  ${courses
+    .map(
+      (c) => `<button data-action="map" data-map="${c.id}" aria-pressed="false">
+    ${icon(c.id)}<span><b>${c.name}</b><small>${distance(c.length)}</small></span>
+  </button>`
+    )
+    .join('')}
+</div>`
+
+export function reflectChoices(root, course, inline) {
+  for (const b of root.querySelectorAll('[data-map]'))
+    b.setAttribute('aria-pressed', b.dataset.map === course.id)
+  root.querySelector('[data-action=longboard]')?.setAttribute('aria-pressed', !inline)
+  root.querySelector('[data-action=inline]')?.setAttribute('aria-pressed', inline)
+}
 
 export function mount() {
   $('#viewport').insertAdjacentHTML(
     'beforeend',
     `
-  <div id="grade"></div>
   <main id="home">
     <div class="start">
       <h1>${wordmark}</h1>
-      <div class="location">${icon('pin')}<b>${COURSE}</b><i></i>${distance(LENGTH)}</div>
       <div class="options">
-        <div class="gear" role="group" aria-label="Choose your ride">
-          <button data-action="longboard" aria-pressed="true">${boardIcon}Longboard</button>
-          <button data-action="inline" aria-pressed="false">${inlineIcon}Inline skates</button>
-        </div>
+        ${mapPicker}
+        ${ridePicker}
         ${action('solo', 'Ride solo', true)}
         ${action('multi', 'Multiplayer', false, 'people')}
       </div>
@@ -37,9 +60,14 @@ export function mount() {
     <nav class="utilities" aria-label="Game options">
       ${round('sound', 'volume', 'Mute sound')}${round('settings', 'settings', 'Settings')}${round('fullscreen', 'expand', 'Full screen')}
     </nav>
-    <button data-action="controls" class="controls-link text-btn">${icon('gamepad')}Controls</button>
+    <div class="shortcuts">
+      <button data-action="controls" class="controls-link text-btn">${icon('gamepad')}Controls</button>
+      <button data-action="customize" class="text-btn">${icon('jersey')}Customize</button>
+    </div>
     <button data-action="radio" class="radio text-btn" aria-pressed="false">${icon('music')}<span>Radio off</span></button>
   </main>
+  <main id="multiplayer" hidden aria-labelledby="room-title"></main>
+  <section id="editor" hidden aria-labelledby="editor-title"></section>
   <section id="hud" hidden aria-label="Race"></section>
   <dialog id="panel" aria-labelledby="panel-title"></dialog>
   <div id="message" role="status" hidden></div>

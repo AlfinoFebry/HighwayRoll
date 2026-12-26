@@ -1,8 +1,9 @@
+import { MeshDepthMaterial } from 'three'
 import { vec, group, oval, box, rod, add, at } from './math.js'
 import { loft, wardrobe } from './tailor.js'
-import { batch, shoe, deck } from './gear.js'
+import { batch, shoe, deck, skateCuff } from './gear.js'
 import { poseFor, riderMotion } from './pose.js'
-import { raceBoard, raceBoot, raceGlove } from './lod.js'
+import { raceBoot, raceGlove } from './lod.js'
 import { limbCloth, shirt } from './cloth.js'
 
 function glove(parent, m, side) {
@@ -125,29 +126,73 @@ function waist(parent, m) {
   batch(hips)
   return hips
 }
-export function skater(scene, slot, inline, detail = true) {
-  const m = wardrobe(slot, detail)
+export function skater(scene, slot, inline, detail = true, gear) {
+  const m = wardrobe(slot, detail, gear, inline)
   const anchor = group(scene),
     root = group(anchor)
-  const board = inline ? null : detail ? deck(root, m) : raceBoard(root, m)
+  const board = inline ? null : deck(root, m, detail)
   const hips = waist(root, m),
     torso = shirt(root, m.jacket, detail)
   const head = headgear(root, m, detail)
   const neck = oval(root, m.rubber, 0, 0, 0, 0.079, 0.117, 0.082, true)
   const pairs = [-1, 1].map((side) => ({
     sleeve: limbCloth(root, m.sleeve, true, detail),
-    leg: limbCloth(root, m.thigh, false, detail),
+    leg: limbCloth(root, m.thigh, false, detail, inline),
+    cuff: inline && detail ? skateCuff(root, m) : null,
     foot: detail ? shoe(root, m, inline) : raceBoot(root, m, inline),
     hand: detail ? glove(root, m, side) : raceGlove(root, m),
   }))
+  const visibility = { value: 1 }
+  // Keep the rider's shadow pass independent of the instanced roadside
+  // batches. Switching between them can recompile the depth shader on Go.
+  const depth = new MeshDepthMaterial()
+  const materials = new Set()
+  anchor.traverse((o) => {
+    if (!o.isMesh) return
+    if (o.castShadow) o.customDepthMaterial = depth
+    materials.add(o.material)
+  })
+  // Use one program variant for local and remote materials, so the first
+  // opponent doesn't trigger a separate shader compile during a countdown.
+  for (const material of materials) {
+    const prepare = material.onBeforeCompile
+    material.onBeforeCompile = (shader, renderer) => {
+      prepare.call(material, shader, renderer)
+      shader.uniforms.uVisibility = visibility
+      shader.fragmentShader =
+        'uniform float uVisibility;\n' +
+        shader.fragmentShader.replace(
+          '#include <alphatest_fragment>',
+          `#include <alphatest_fragment>
+        if(uVisibility<.999 && fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))))>uVisibility)discard;`
+        )
+    }
+  }
+  const contact = Array.from({ length: 4 }, () => vec())
   const tip = vec(),
     motion = riderMotion()
-  function pose(r, t, showcase = false) {
+  function pose(r, t, showcase, road) {
     const state = motion(r, t, showcase)
     const p = poseFor(state, t, inline, showcase)
-    at(anchor, r.s, r.x, r.height + r.ramp)
+    at(anchor, road(r.s, r.x, r.height + r.ramp))
     root.quaternion.copy(p.rootQ)
     if (board) board.quaternion.copy(p.boardQ)
+    if (detail) {
+      for (let i = 0; i < 4; i++) {
+        const side = i < 2 ? -1 : 1,
+          end = i % 2 ? 1 : -1
+        const point = contact[i]
+        if (inline) {
+          const boot = p.limbs[i < 2 ? 0 : 1].foot
+          point
+            .set(0, -0.096, end * 0.104 - 0.025)
+            .applyQuaternion(boot.q)
+            .add(boot.position)
+        } else point.set(0.118 * side, 0, 0.422 * end).applyQuaternion(p.boardQ)
+        point.applyQuaternion(p.rootQ)
+        point.set(point.x + r.x, r.s - point.z, Math.max(0, 1 - (point.y + r.height + r.ramp) * 5))
+      }
+    }
     hips.position.copy(p.pelvis)
     hips.quaternion.copy(p.hipQ)
     torso(p, t)
@@ -159,6 +204,7 @@ export function skater(scene, slot, inline, detail = true) {
       const { leg, sleeve, foot, hand } = pairs[i],
         l = p.limbs[i]
       leg(l.hip, l.knee, l.foot.ankle)
+      pairs[i].cuff?.(l.foot, l.knee)
       sleeve(l.shoulder, l.elbow, l.wrist)
       foot.position.copy(l.foot.position)
       foot.quaternion.copy(l.foot.q)
@@ -169,18 +215,19 @@ export function skater(scene, slot, inline, detail = true) {
   }
   return {
     anchor,
+    head,
     pose,
     tip,
+    contact,
+    visibility,
     slot,
     inline,
     dispose() {
       scene.remove(anchor)
-      const materials = new Set()
+      depth.dispose()
       anchor.traverse((o) => {
-        if (o.isMesh) {
-          materials.add(o.material)
-          o.geometry.dispose()
-        }
+        // The unbatched neck uses the shared oval from math.js.
+        if (o.isMesh && o !== neck) o.geometry.dispose()
       })
       for (const m of materials) {
         m.map?.dispose()

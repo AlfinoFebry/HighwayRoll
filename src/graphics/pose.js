@@ -271,7 +271,7 @@ export function riderMotion() {
     follow('spinRate', r.spinRate, 16, 48)
     follow('lean', r.lean, 13, 4.8)
     follow('drift', r.drift, 16, 3.2)
-    follow('shock', Math.min(1, r.hit * 1.16), 16, 8)
+    follow('shock', Math.min(1, r.hit * 1.16 + (r.bump || 0) * 1.3), 16, 8)
     follow('carve', clamp(Math.atan2(r.lateral, Math.max(11, r.speed)), -0.34, 0.34), 18, 2.7)
     follow('spring', smooth(r.height, 0, 0.81), 24, 5.4)
     follow(

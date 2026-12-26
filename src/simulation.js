@@ -1,17 +1,4 @@
-import {
-  road,
-  clamp,
-  damp,
-  traffic,
-  vehicleAt,
-  trafficLane,
-  ramps,
-  rampHeight,
-  rampLength,
-  rampHalfWidth,
-  EDGE,
-  LENGTH,
-} from './course.js'
+import { sunset, clamp, damp, vehicleAt, rampHeight, rampLength, rampHalfWidth, EDGE } from './course.js'
 
 export const TOP_SPEED = 45
 export const STEP = 1 / 60
@@ -40,6 +27,7 @@ export function createRider(slot = 0) {
     points: 0,
     notice: 0,
     hit: 0,
+    bump: 0,
     scrape: 0,
     againstRail: false,
     land: 0,
@@ -68,9 +56,10 @@ function crash(r, side, vehicle) {
   r.slideTime = r.chain = r.combo = r.notice = 0
 }
 
-export function step(r, input, time, dt = STEP) {
+export function step(r, input, time, dt = STEP, course = sunset) {
   if (r.finish) return
-  for (const key of ['chain', 'hit', 'scrape', 'land', 'notice', 'cooldown'])
+  const { road, ramps, traffic, trafficLane, length } = course
+  for (const key of ['chain', 'hit', 'scrape', 'land', 'notice', 'cooldown', 'bump'])
     r[key] = Math.max(0, r[key] - dt)
   if (!r.chain) r.combo = 0
   const start = r.s
@@ -172,8 +161,8 @@ export function step(r, input, time, dt = STEP) {
       r.clearOf = i
     }
   }
-  if (r.s >= LENGTH) {
-    r.finish = time + (dt * (LENGTH - start)) / (r.s - start)
-    r.s = LENGTH
+  if (r.s >= length) {
+    r.finish = time + (dt * (length - start)) / (r.s - start)
+    r.s = length
   }
 }

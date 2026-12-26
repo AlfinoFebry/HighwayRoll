@@ -1,4 +1,4 @@
-import { traffic, vehicleAt } from './course.js'
+import { vehicleAt } from './course.js'
 
 // Procedural stereo ambience and a small sequencer. No decoded audio downloads.
 export function audio(config) {
@@ -13,6 +13,7 @@ export function audio(config) {
     next = 0,
     beat = 0,
     oldHit = 0,
+    oldBump = 0,
     oldLand = 0
   function noise(type, hz, q = 0.6) {
     const src = ctx.createBufferSource(),
@@ -92,7 +93,7 @@ export function audio(config) {
       next += 60 / 88 / 4
     }
   }
-  function update(r, time, racing) {
+  function update(r, time, racing, traffic) {
     if (!ctx) return
     const now = ctx.currentTime
     main.gain.setTargetAtTime(config.sound && !document.hidden ? 0.63 : 0, now, 0.045)
@@ -115,8 +116,10 @@ export function audio(config) {
       }
     engine.gain.setTargetAtTime(0.84 * Math.exp(-dist * 0.152), now, 0.058)
     engine.hz.setTargetAtTime(approach ? 326 : 196, now, 0.071)
-    if (r.hit > oldHit && racing) note(83, 0.42, 0.41, 'triangle')
-    if (r.land > oldLand && racing) note(128, 0.2, 0.19, 'triangle')
+    if (r.hit > oldHit + 0.05 && racing) note(83, 0.42, 0.41, 'triangle')
+    if (r.land > oldLand + 0.05 && racing) note(128, 0.2, 0.19, 'triangle')
+    if (r.bump > oldBump + 0.1 && racing) note(92, 0.12, 0.15, 'triangle')
+    oldBump = r.bump
     oldHit = r.hit
     oldLand = r.land
   }

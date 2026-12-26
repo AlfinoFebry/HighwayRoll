@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { road, rng } from '../course.js'
+import { rng } from '../course.js'
 import { vec, glow } from './math.js'
 
 // A fixed-size line buffer renders both the truck spray and the slide pucks.
@@ -27,28 +27,41 @@ export function spray(scene, map) {
   scene.add(line)
   const spark = glow(scene, map, 0xff8621, 0, 0, 0, 0.51, 0.28)
   let index = 0,
-    credit = 0
-  return (r, rider, dt, visible) => {
+    credit = 0,
+    primed = false
+  return (r, rider, dt, visible, ultra, road) => {
     const hot = (Math.abs(r.drift) > 0.51 && rider.tip.y < 0.062) || r.scrape > 0
     const emit = visible && !r.height && !r.ramp && r.speed > 4.8
     const origin = road(r.s, r.x, 0.04)
     const spot = vec().copy(rider.tip).applyQuaternion(rider.anchor.quaternion)
     const dx = r.scrape ? Math.sign(r.x) * 0.24 : spot.x
     const dz = r.scrape ? 0 : spot.z
-    spark.visible = emit && hot
+    // Prime the sprite with the spray. Routes without street lights would
+    // otherwise compile this program on the first rail scrape.
+    spark.visible = !primed || (emit && hot)
     spark.position.set(origin.x + dx, origin.y + (r.scrape ? 0 : spot.y), origin.z + dz)
-    spark.material.opacity = rand() * 0.42 + 0.48
-    credit = emit ? Math.min(41, credit + dt * (hot ? 430 : r.speed * 2.4)) : 0
+    spark.material.opacity = primed ? rand() * 0.42 + 0.48 : 0
+    credit = emit ? Math.min(41, credit + dt * (hot ? 430 : r.speed * (ultra ? 5.6 : 2.4))) : 0
     while (credit >= 1) {
       credit--
       const a = particles[index++ % count]
-      a.p.copy(hot ? spark.position : road(r.s - 0.39, r.x + (rand() - 0.5) * 0.29, 0.042))
+      const wheel = rider.contact[rand() < 0.5 ? 1 : 3]
+      a.p.copy(hot ? spark.position : road(wheel.y, wheel.x, 0.045))
       const v = rand() * r.speed * (hot ? 0.57 : 0.12)
       a.v.set(
         -Math.sin(origin.heading) * v + (rand() - 0.5) * 2,
         rand() * (hot ? 1.95 : 0.88),
         Math.cos(origin.heading) * v
       )
+      if (!hot) {
+        const age = rand() * Math.min(dt, 0.04)
+        // Emit along the travelled segment rather than in a single bunch
+        // at the end of a frame, including on slower phones.
+        a.p.x -= (Math.sin(origin.heading) * r.speed + Math.cos(origin.heading) * r.lateral) * age
+        a.p.z += (Math.cos(origin.heading) * r.speed - Math.sin(origin.heading) * r.lateral) * age
+        a.p.y += r.speed * origin.grade * age
+        a.v.y += ultra ? 0.38 * rand() : 0
+      }
       a.life = rand() * 0.119 + (hot ? 0.052 : 0.048)
       a.hot = hot
     }
@@ -72,8 +85,11 @@ export function spray(scene, map) {
       }
       i += 2
     }
-    geo.setDrawRange(0, i)
-    line.visible = visible && i > 0
-    if (line.visible) positions.needsUpdate = colors.needsUpdate = true
+    // One degenerate, zero-colour segment prepares the spray shader in
+    // the opening frame, instead of compiling it as the pack accelerates.
+    geo.setDrawRange(0, primed ? i : Math.max(i, 2))
+    line.visible = !primed || (visible && i > 0)
+    if (line.visible && i) positions.needsUpdate = colors.needsUpdate = true
+    primed = true
   }
 }

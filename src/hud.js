@@ -1,23 +1,37 @@
-import { LENGTH, clamp, corners } from './course.js'
+import { clamp } from './course.js'
 import { icon } from './icons.js'
 import { $, formatTime, round, number, distance } from './ui.js'
 import { touchDevice } from './display.js'
+import { nameplates } from './nameplates.js'
 import './hud.css'
 
 function touch(key, label, content) {
   return `<button data-drive="${key}" aria-label="${label}">${content}</button>`
 }
+function write(el, value) {
+  const text = String(value)
+  if (el.textContent !== text) el.textContent = text
+}
+function hide(element, hidden) {
+  if (element.hidden !== hidden) element.hidden = hidden
+}
 export function raceHud() {
   const hud = $('#hud')
+  // Use fixed outlines for each direction. Flipping a live SVG during
+  // the ride can trigger an expensive rasterisation on the first left.
+  const rightArrow = 'M9 37V26Q9 13 22 13H34M24 3L34 13L24 23'
+  const leftArrow = 'M31 37V26Q31 13 18 13H6M16 3L6 13L16 23'
   hud.innerHTML = `
     <div class="timing">
       <strong id="timer">0:00.00</strong>
       <div class="route"><i id="covered"></i></div>
       <span id="to-go"></span>
+      <div id="telemetry" hidden></div>
     </div>
-    <div id="corner" hidden>
+    <div id="corner" aria-hidden="true">
       <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="5" stroke-linejoin="round">
-        <path d="M9 37V26Q9 13 22 13H34M24 3L34 13L24 23"/>
+        <path stroke="#1b182ac9" stroke-width="8" d="${rightArrow}"/>
+        <path d="${rightArrow}"/>
       </svg>
       <span></span>
     </div>
@@ -35,12 +49,7 @@ export function raceHud() {
       <div class="steer">${touch('ArrowLeft', 'Steer left', icon('left'))}${touch('ArrowRight', 'Steer right', icon('right'))}</div>
       <div class="tricks">${touch('ArrowDown', 'Brake', icon('brake'))}${touch('ShiftLeft', 'Slide', 'Slide')}${touch('Space', 'Jump', icon('jump'))}${touch('ArrowUp', 'Tuck', 'Tuck')}</div>
     </div>`
-  const plates = []
-  for (let i = 0; i < 6; i++) {
-    const label = document.createElement('span')
-    $('#nameplates').append(label)
-    plates.push(label)
-  }
+  const plates = nameplates(hud)
   const showTouch = touchDevice()
   $('#touch').hidden = !showTouch
   hud.classList.toggle('touch', showTouch)
@@ -57,65 +66,108 @@ export function raceHud() {
     apex = $('#corner span')
   let previous = '',
     count = '',
-    previousEvent = ''
-  function update(r, time, others, multi, remaining, sound) {
-    timer.textContent = formatTime(r.finish || Math.max(0, time))
-    bar.style.transform = 'scaleX(' + clamp(r.s / LENGTH, 0, 1) + ')'
-    toGo.textContent = distance(Math.max(0, LENGTH - r.s)) + ' left'
-    speed.textContent = r.finish || time < 0 ? 0 : Math.round(r.speed * 3.6)
-    points.textContent = number(r.score)
+    previousEvent = '',
+    guiding = false,
+    lastCorner = null
+  const stats = $('#telemetry')
+  let start = 0,
+    lastFrame = 0,
+    peak = 0,
+    frames = 0
+  function measure(enabled, now, tier, net) {
+    if (!enabled) {
+      if (!stats.hidden) stats.hidden = true
+      frames = start = peak = lastFrame = 0
+      return
+    }
+    if (!start || now - start > 1800) {
+      start = lastFrame = now
+      frames = peak = 0
+      return
+    }
+    peak = Math.max(peak, now - lastFrame)
+    lastFrame = now
+    frames++
+    if (now - start < 500) return
+    const fps = Math.round((1000 * frames) / (now - start))
+    const label = { low: 'Performance', medium: 'Balanced', high: 'High', ultra: 'Ultra' }[tier]
+    const metrics = net?.stats()
+    const connection = metrics
+      ? metrics.age > 250
+        ? '\nWaiting for server'
+        : `\n${metrics.ping || '–'} ms ping · ${metrics.jitter} ms jitter` +
+          (metrics.serverLag == null ? '' : `\nServer lag · ${metrics.serverLag} ms max`)
+      : ''
+    write(stats, `${fps} FPS · ${label} · ${Math.round(peak)} ms max${connection}`)
+    stats.hidden = false
+    start = now
+    frames = peak = 0
+  }
+  function update(r, time, others, multi, remaining, sound, { length, corners }) {
+    write(timer, formatTime(r.finish || Math.max(0, r.displayTime ?? time)))
+    bar.style.transform = 'scaleX(' + clamp(r.s / length, 0, 1) + ')'
+    write(toGo, distance(Math.max(0, length - r.s)) + ' left')
+    write(speed, r.finish || time < 0 ? 0 : Math.round(r.speed * 3.6))
+    write(points, number(r.score))
     let text = time < 0 ? String(Math.ceil(-time)) : time < 0.85 ? 'Go!' : ''
     if (r.finish && multi) text = 'Finished'
-    counter.hidden = !text
+    hide(counter, !text)
     if (text !== count) {
       count = text
       counter.textContent = text
       if (text && !r.finish) sound.note(text === 'Go!' ? 880 : 440, 0.24, 0.1)
     }
-    hint.hidden = showTouch || time > 8 || time < -0.3 || !!r.finish
+    hide(hint, showTouch || time > 8 || time < -0.3 || !!r.finish)
     // Distance to the apex. Red means the current tuck will run wide.
     const next = corners.find((c) => c.apex > r.s)
     const away = next ? next.apex - r.s : Infinity
     const reach = Math.max(50, r.speed * 2.55)
-    corner.hidden = away > reach || !!r.finish || time < 0
-    if (!corner.hidden) {
-      corner.classList.toggle('left', next.direction < 0)
+    const upcoming = away <= reach && !r.finish && time >= 0
+    if (guiding !== upcoming) {
+      guiding = upcoming
+      corner.setAttribute('aria-hidden', String(!guiding))
+      if (!guiding) corner.style.opacity = 0
+    }
+    if (upcoming) {
+      if (lastCorner !== next) {
+        lastCorner = next
+        const left = next.direction < 0
+        for (const path of corner.querySelectorAll('path'))
+          path.setAttribute('d', left ? leftArrow : rightArrow)
+        corner.querySelector('svg').setAttribute('aria-label', left ? 'Left bend' : 'Right bend')
+      }
       corner.classList.toggle('hot', r.speed > next.speed && away < r.speed * 2)
       corner.style.opacity = clamp(Math.min(away / 7, (reach - away) / 12), 0, 1)
-      apex.textContent = Math.ceil(away / 5) * 5 + ' m'
+      write(apex, Math.ceil(away / 5) * 5 + ' m')
     }
-    rank.hidden = !multi
+    hide(rank, !multi)
     if (multi) {
       const ahead = others.filter((p) => (p.r.finish ? !r.finish || p.r.finish < r.finish : p.r.s > r.s))
-      rank.textContent =
+      write(
+        rank,
         ahead.length +
-        1 +
-        ' / ' +
-        (others.length + 1) +
-        (remaining ? '  ·  ' + Math.ceil(remaining) + 's' : '')
+          1 +
+          ' / ' +
+          (others.length + 1) +
+          (remaining ? '  ·  ' + Math.ceil(remaining) + 's' : '')
+      )
     }
-    for (const label of plates) label.hidden = true
-    for (const p of others)
-      if (p.visible) {
-        const label = plates[p.slot]
-        label.textContent = p.name
-        label.hidden = false
-        label.style.left = p.screenX * 100 + '%'
-        label.style.top = p.screenY * 100 + '%'
-      }
+    plates(others, count)
     const message =
       r.hit > 0.28
         ? r.scrape
           ? 'Rail scrape'
           : 'Impact'
-        : r.notice > 0
-          ? r.event
-          : Math.abs(r.drift) > 0.45
-            ? 'Sliding'
-            : r.air > 0.2
-              ? 'Airborne'
-              : ''
-    pop.hidden = !message || time < 1 || !!r.finish
+        : r.bump > 0 && !r.notice
+          ? 'Bump'
+          : r.notice > 0
+            ? r.event
+            : Math.abs(r.drift) > 0.45
+              ? 'Sliding'
+              : r.air > 0.2
+                ? 'Airborne'
+                : ''
+    hide(pop, !message || time < 1 || !!r.finish)
     if (!pop.hidden) {
       const scored = message === r.event
       if (previousEvent !== r.score && scored) sound.note(676 + r.combo * 46, 0.19, 0.045)
@@ -130,5 +182,5 @@ export function raceHud() {
     previous = message
     previousEvent = r.score
   }
-  return { update }
+  return { update, measure }
 }

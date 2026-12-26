@@ -20,11 +20,19 @@ export function shore(s, t) {
     14 * Math.sin(18 * u + 3.7 * t) +
     8 * Math.cos(27 * u - t)
   const crease = Math.abs(Math.sin(33 * u + 1.07 * Math.cos(9 * u) - t)) * 10 + Math.sin(72 * u + t) * 3
+  // Spurs reach right down to the bench. Break up the silhouette with
+  // smaller gullies while keeping the town elevation and waterline stable.
+  const spur = u * 21.63 + Math.sin(8.7 * u + t * 1.86) * 2.18 - t * 4.1
+  const ravines =
+    8 * Math.sin(spur) +
+    6 * Math.cos(spur * 2.31) +
+    4 * Math.sin(113.3 * u + 6 * t) +
+    2.1 * Math.cos(u * 193.84 + t * 6.92)
   const profile = Math.sin(Math.PI * 0.574 * t) ** 2
   const y =
     -315 +
     Math.min(t, 0.32) * 101 +
-    (rise + hills + crease) * profile * Math.min(1, t * 1.4) -
+    (rise + hills + crease + ravines * clamp((t - 0.431) * 3, 0, 1)) * profile * Math.min(1, t * 1.4) -
     Math.max(0, t - 1.1) * 317
   return vec(x, y, -s)
 }
@@ -72,7 +80,7 @@ function settlementMaterial(lights = false) {
   })
 }
 
-export function bay(scene) {
+export function bay(scene, lake = false) {
   // A compact shoreline survey for the water shader. Each texel covers
   // four metres of coastline. RG stores the waterline and ridge height,
   // BA stores the local distribution of lit windows and their elevation.
@@ -82,6 +90,10 @@ export function bay(scene) {
     strip[4 * i] = Math.round(((shore(s, 0.149).x - 800) * 255) / 840)
     strip[4 * i + 1] = Math.round(clamp((shore(s, 0.855).y + 300) / 272, 0, 1) * 255)
   }
+  const survey = new T.DataTexture(strip, 2048, 1)
+  survey.minFilter = survey.magFilter = T.LinearFilter
+  survey.needsUpdate = true
+  if (lake) return survey
   const rand = rng(7561),
     verts = [],
     idx = [],
@@ -127,7 +139,9 @@ export function bay(scene) {
     bulb = [1, 0.65, 0.26]
   const at = (x, y, z = 0) => vec(x, y - 247, -2676 + z + 0.108 * x)
   const spans = [184, 508, 1048, 1630]
-  beam(at(168, -3), at(1650, -3), 19, 6, steel)
+  // Carry the approach into the cliff below the road at the finish.
+  beam(at(70, -3), at(1650, -3), 19, 6, steel)
+  for (const x of [112, 166]) beam(at(x, -65), at(x, -3), 11, 8, concrete)
   for (const x of [508, 1048]) {
     beam(at(x, -64), at(x, -10), 36, 24, concrete)
     for (const dz of [-10, 10]) {
@@ -184,8 +198,5 @@ export function bay(scene) {
   const lights = new T.Points(g, settlementMaterial(true))
   lights.layers.set(1)
   scene.add(lights)
-  const survey = new T.DataTexture(strip, 2048, 1)
-  survey.minFilter = survey.magFilter = T.LinearFilter
-  survey.needsUpdate = true
   return survey
 }

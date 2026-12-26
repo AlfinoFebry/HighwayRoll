@@ -1,8 +1,9 @@
 import * as T from 'three'
-import { forestTexture, foliage } from './forest.js'
+import { foliage, farForest } from './forest.js'
 import { haze } from './lighting.js'
 import { cliff } from './exposure.js'
-import { road, rng, LENGTH } from '../course.js'
+import { verge } from './verge.js'
+import { rng } from '../course.js'
 import { geometry, add, sun, canvasTexture, outputGLSL } from './math.js'
 
 // The road cut is a continuous irregular mesh, with a world-space mineral
@@ -15,10 +16,17 @@ function rockMaterial(noise, stone) {
     vertexShader: `
       varying vec3 vPos; varying vec3 vNormal; varying vec3 vColor;
       void main(){
-        vPos=position;
-        vNormal=normal;
-        vColor=color;
-        gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
+        #ifdef USE_INSTANCING
+          vPos=(instanceMatrix*vec4(position,1.)).xyz;
+          mat3 axes=mat3(instanceMatrix);
+          vNormal=normalize(axes*(normal/vec3(dot(axes[0],axes[0]),dot(axes[1],axes[1]),dot(axes[2],axes[2]))));
+          vColor=color*instanceColor;
+        #else
+          vPos=position;
+          vNormal=normal;
+          vColor=color;
+        #endif
+        gl_Position=projectionMatrix*viewMatrix*vec4(vPos,1.);
       }`,
     fragmentShader: `
       varying vec3 vPos; varying vec3 vNormal; varying vec3 vColor;
@@ -71,7 +79,7 @@ function rockMaterial(noise, stone) {
   })
 }
 
-function rockFace(parent, material, start, end, side) {
+function rockFace(parent, material, start, end, side, road) {
   // Seed per cross section so neighbouring cells share the exact same edge.
   const vert = [],
     ind = [],
@@ -153,6 +161,7 @@ function rockFace(parent, material, start, end, side) {
   surface.renderOrder = -150
   // The seaward slope is below the reflection plane.
   if (side > 0) surface.layers.set(1)
+  return surface.geometry.attributes.position
 }
 
 function grassTexture() {
@@ -174,10 +183,11 @@ function grassTexture() {
   })
 }
 
-function quads(parent, mat, list) {
+function quads(parent, mat, list, forest = false) {
   const vert = [],
     uv = [],
     indices = [],
+    across = [],
     cols = []
   for (const { p, w, h, a, c, u0, u1 } of list) {
     const v = vert.length / 3
@@ -198,6 +208,7 @@ function quads(parent, mat, list) {
       p.z - dz
     )
     uv.push(u0, 0, u1, 0, u1, 1, u0, 1)
+    if (forest) across.push(-dx, -dz, -w * 0.5, dx, dz, w * 0.5, dx, dz, w * 0.5, -dx, -dz, -w * 0.5)
     indices.push(v, v + 1, v + 2, v, v + 2, v + 3)
     for (let i = 0; i < 4; i++) cols.push(c, c, c)
   }
@@ -206,37 +217,37 @@ function quads(parent, mat, list) {
     g.setAttribute('position', new T.Float32BufferAttribute(vert, 3))
     g.setAttribute('color', new T.Float32BufferAttribute(cols, 3))
     g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+    if (forest) g.setAttribute('across', new T.Float32BufferAttribute(across, 3))
     g.setIndex(indices)
     const mesh = add(parent, g, mat)
     if (parent.userData.detail) mesh.layers.set(1)
   }
 }
 
-export function landscape(scene, noise, stone) {
+export function landscape(scene, noise, stone, { road, length }, atlas) {
   const rock = rockMaterial(noise, stone)
-  const forest = foliage(forestTexture())
+  const forest = foliage(atlas)
   const grass = foliage(grassTexture(), true)
   const chunks = []
-  for (let s = -80; s < LENGTH + 240; s += 80) {
+  for (let s = -80; s < length + 240; s += 80) {
     const chunk = new T.Group(),
       detail = new T.Group(),
-      trees = [],
       far = [],
       tufts = []
     detail.userData.detail = true
     chunk.add(detail)
     scene.add(chunk)
-    rockFace(chunk, rock, s, s + 80, -1)
-    rockFace(chunk, rock, s, s + 80, 1)
+    const ledges = rockFace(chunk, rock, s, s + 80, -1, road)
+    rockFace(chunk, rock, s, s + 80, 1, road)
     const rand = rng(8644 + s)
     for (let i = 0; i < 82; i++) {
       const k = s + rand() * 80
       const near = i % 4 === 0
       const right = i % 17 === 0 && k > 112 && Math.cos(k * 0.036) < -0.27
-      const x = right ? 7.5 + rand() * 2 : near ? -9.5 - rand() * 6.3 : -16.8 - rand() * 10.2
+      const x = right ? 9.4 + rand() * 2 : near ? -9.5 - rand() * 6.3 : -16.8 - rand() * 10.2
       // Root trees inside the flanks even on the steepest road cuts.
       const y = right
-        ? -6.4 - (x - 7.5) * 3.1
+        ? -7.7 - (x - 9.4) * 3.4
         : near
           ? Math.min(1, (-x - 8) * 0.112) * cliff(k) - 2
           : cliff(k) * 0.87 - 1.5
@@ -252,7 +263,6 @@ export function landscape(scene, noise, stone) {
         u1: u0 + 0.25,
       }
       far.push(card)
-      if (near || i % 3 === 0) trees.push({ ...card, a: card.a + Math.PI * 0.5 })
     }
     for (let i = 0; i < 467; i++) {
       const k = s + rand() * 80,
@@ -269,15 +279,21 @@ export function landscape(scene, noise, stone) {
         u1: 1,
       })
     }
-    quads(chunk, forest, far)
-    quads(detail, forest, trees)
+    quads(chunk, forest, far, true)
     quads(detail, grass, tufts)
-    chunks.push({ s, chunk, detail })
+    chunks.push({ s, chunk, detail, ledges })
   }
-  return (s, range) => {
+  let foreground, farTrees
+  return (s, range, ultra) => {
+    if (ultra && !foreground) {
+      foreground = verge(chunks, rock, noise, road)
+      farTrees = farForest(scene, atlas)
+    }
+    if (farTrees) farTrees.visible = ultra
+    if (foreground) foreground(s, ultra)
     for (const c of chunks) {
       c.chunk.visible = c.s > s - 115 && c.s < s + range
-      c.detail.visible = c.s < s + 151
+      c.detail.visible = c.s < s + (ultra ? 260 : 151)
     }
   }
 }

@@ -15,3 +15,13 @@ export function chromiumPath() {
     .map((name) => join(cache, name, 'chrome-headless-shell-win64', 'chrome-headless-shell.exe'))
     .find(existsSync)
 }
+
+export function chromiumOptions() {
+  return process.env.BROWSER === 'chrome'
+    ? { channel: 'chrome', headless: true, args: ['--force_high_performance_gpu'] }
+    : {
+        headless: true,
+        executablePath: chromiumPath(),
+        args: ['--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
+      }
+}
